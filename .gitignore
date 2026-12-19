@@ -1,0 +1,3 @@
+*.log
+tests/shots/
+examples/shot_*.png
