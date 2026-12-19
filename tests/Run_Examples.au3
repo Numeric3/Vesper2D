@@ -6,7 +6,7 @@
 ; (x86 or x64), with -auto and -shot (the last frame is saved in shots\).
 #EndRegion
 
-Global Const $aExamples[6] = ["Demo_Arena.au3", "Ex_Minimal.au3", "Ex_Audio.au3", "Ex_Sandbox.au3", "Ex_Tank.au3", "Ex_Avion.au3"]
+Global Const $aExamples[7] = ["Demo_Arena.au3", "Ex_Minimal.au3", "Ex_Audio.au3", "Ex_Sandbox.au3", "Ex_Tank.au3", "Ex_Avion.au3", "Ex_VideoTexture.au3"]
 
 Global $hLog = FileOpen(@ScriptDir & "\Run_Examples.log", 2)
 Global $sShots = @ScriptDir & "\shots"

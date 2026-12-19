@@ -3,7 +3,7 @@
 **A data-oriented 2D game engine for AutoIt** - deterministic fixed-timestep simulation,
 spatial-hash collisions, a cached tilemap renderer, and a test suite that runs headless.
 
-`AutoIt 3.3.16+` · `x86 / x64` · `79 unit checks` · `6 examples`
+`AutoIt 3.3.16+` · `x86 / x64` · `79 unit checks` · `7 examples`
 
 ![the arena demo](screenshot.png)
 
@@ -128,7 +128,8 @@ src\
   V2_Audio.au3            music and sound effects through the official Sound.au3 (MCI)
   V2_Particles.au3        fixed-capacity particle effects
   V2_Scene.au3            scene stack, application runner (-auto, -shot, -debug)
-examples\                 Demo_Arena, Ex_Minimal, Ex_Audio, Ex_Sandbox, Ex_Tank, Ex_Avion
+  V2_Video.au3            OPTIONAL bridge: video textures through MediaFoundation
+examples\                 Demo_Arena, Ex_Minimal, Ex_Audio, Ex_Sandbox, Ex_Tank, Ex_Avion, Ex_VideoTexture
 tests\                    Test_Vesper2D.au3 (unit suite), Run_Examples.au3
 ```
 
@@ -193,6 +194,22 @@ _V2_AudioUpdate()                        ; once per frame: loops the music, free
 _V2_AudioWavCreate("tone.wav", 440, 300)  ; generate a test tone - no asset needed
 ```
 
+### Optional: video textures
+
+`src\V2_Video.au3` is a bridge to MediaFoundation (kept out of the umbrella: the
+engine core stays dependency-free). It decodes a video file into a live texture:
+
+```autoit
+#include "src\V2_Video.au3"
+
+$hVid = _V2_VideoOpen("clip.mp4", True)   ; True = play its audio too
+_V2_VideoUpdate($hVid)                   ; per fixed step
+_V2_RenderVideo($hVid, 0, 0, 1280, 800)   ; world coordinates, like a sprite
+_V2_VideoClose($hVid)
+```
+
+See `examples\Ex_VideoTexture.au3` - a video background with entities on top.
+
 ## Examples
 
 | Example | What it shows |
@@ -203,12 +220,13 @@ _V2_AudioWavCreate("tone.wav", 440, 300)  ; generate a test tone - no asset need
 | `Ex_Sandbox.au3` | the GEngin Sand Box port: two circles, mouse following, exact collision |
 | `Ex_Tank.au3` | the GEngin Tank port: inertia, turret aiming (`_V2_AngleTo`), shells with a lifetime |
 | `Ex_Avion.au3` | the GEngin Avion port: plane with inertia and bounce, engine trail, bullets, starfield |
+| `Ex_VideoTexture.au3` | a MediaFoundation video as a live background texture under the entities |
 
 ## Tests
 
 ```
 AutoIt3.exe tests\Test_Vesper2D.au3     ; 79 unit checks
-AutoIt3.exe tests\Run_Examples.au3      ; runs the 6 examples with -auto -shot
+AutoIt3.exe tests\Run_Examples.au3      ; runs the 7 examples with -auto -shot
 ```
 
 `Test_Vesper2D.au3` covers math and collision primitives, the RNG (determinism,
@@ -219,7 +237,7 @@ input edges, particles, audio (music state, position, pause, sfx recycling -
 skipped when the machine has no audio device), and a whole-simulation
 determinism hash.
 
-Latest run: **79 passed, 0 failed** (x86 and x64) and **6/6 examples passed**
+Latest run: **79 passed, 0 failed** (x86 and x64) and **7/7 examples passed**
 (x86 and x64), each screenshot checked to be non-empty.
 
 ## Performance
