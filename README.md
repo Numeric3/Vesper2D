@@ -3,7 +3,7 @@
 **A data-oriented 2D game engine for AutoIt** - deterministic fixed-timestep simulation,
 spatial-hash collisions, a cached tilemap renderer, and a test suite that runs headless.
 
-`AutoIt 3.3.16+` · `x86 / x64` · `79 unit checks` · `7 examples`
+`AutoIt 3.3.16+` · `x86 / x64` · `93 unit checks` · `7 examples`
 
 ![the arena demo](screenshot.png)
 
@@ -38,7 +38,8 @@ clean API for everything else** - and it treats the parts that make a game
 | entities | slots in a fixed table, reused through a free list; components in flat pools |
 | time | the simulation always advances 1/60 s; drawing interpolates |
 | collisions | spatial-hash broad phase, pair list, exact narrow phase, layers |
-| rendering | GDI double buffer: camera, culling, sprites, primitives, cached tilemap |
+| rendering | GDI double buffer: camera, culling, sprites (centred, layered, animated, rotated through PlgBlt), primitives, cached tilemap |
+| persistence | the whole world to a versioned text file - components, tags and the RNG state |
 | input | only watched keys are polled; edge detection; named actions |
 | testing | deterministic core, injectable time and input, headless suite |
 
@@ -175,10 +176,15 @@ $aBlocked = _V2_TilemapMoveAabb($tm, $id, $dt)   ; sub-stepped: no tunnelling
 ; --- rendering -------------------------------------------------------------------
 _V2_RenderSetCamera($x, $y, 1)           ; world position at the top-left, zoom
 _V2_RenderTilemap($tm)                  ; rasterised once, then one blit per frame
-_V2_RenderEntities($layer)              ; sprites, centred on the transform
+_V2_RenderEntities($layer)              ; sprites, centred on the transform;
+                                        ; a non-zero transform angle rotates them
 _V2_RenderCircle($x, $y, $r, $color)
 _V2_RenderLine($x0, $y0, $x1, $y1, $color)
 _V2_RenderText("HUD", 10, 10, 0xFFFFFF) ; window coordinates
+
+; --- persistence -----------------------------------------------------------------
+_V2_WorldSave("save.dat", "score=42" & @CRLF & "hp=7")  ; world + your own text
+$sExtra = _V2_WorldLoad("save.dat")     ; restores it; your text comes back
 
 ; --- app --------------------------------------------------------------------------
 $bAuto = _V2_AppParseArgs()              ; -auto, -debug, -shot <file>
@@ -225,7 +231,7 @@ See `examples\Ex_VideoTexture.au3` - a video background with entities on top.
 ## Tests
 
 ```
-AutoIt3.exe tests\Test_Vesper2D.au3     ; 79 unit checks
+AutoIt3.exe tests\Test_Vesper2D.au3     ; 93 unit checks
 AutoIt3.exe tests\Run_Examples.au3      ; runs the 7 examples with -auto -shot
 ```
 
@@ -233,11 +239,13 @@ AutoIt3.exe tests\Run_Examples.au3      ; runs the 7 examples with -auto -shot
 ranges, full 32-bit range), the fixed timestep (accumulator, spiral-of-death cap,
 alpha), the world (spawn/despawn/reuse, masks, movement, lifetime, tags), the
 spatial hash (**pair list identical to brute force**), separation, tilemaps,
-input edges, particles, audio (music state, position, pause, sfx recycling -
-skipped when the machine has no audio device), and a whole-simulation
-determinism hash.
+input edges, particles, the rotation helper (identity, quarter turn, length),
+world save/load (counts, transforms, masks, tags, extra text, RNG state,
+slot reuse, foreign files refused), audio (music state, position, pause, sfx
+recycling - skipped when the machine has no audio device), and a
+whole-simulation determinism hash.
 
-Latest run: **79 passed, 0 failed** (x86 and x64) and **7/7 examples passed**
+Latest run: **93 passed, 0 failed** (x86 and x64) and **7/7 examples passed**
 (x86 and x64), each screenshot checked to be non-empty.
 
 ## Performance
@@ -274,6 +282,9 @@ Each one came from a measurement on the reference machine, not from a habit:
 
 ## Roadmap
 
-- Sprite rotation (a `PlgBlt` path) - the one GEngin feature not ported.
-- Video textures: MediaFoundation frames as animated game backgrounds.
-- World save/load (the pools are plain arrays).
+- Rotation for alpha textures (PlgBlt works on colour-key ones; a premultiplied
+  path would need a different composition).
+- Joystick / gamepad input (`joyGetPosEx`).
+- CI: a GitHub Actions workflow that installs AutoIt and runs the unit suite.
+- More examples: a platformer with the tilemap collision, a shoot'em up with the
+  video texture as background.

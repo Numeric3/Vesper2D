@@ -287,6 +287,60 @@ Local $h1 = SimRun(), $h2 = SimRun()
 Check($h1 = $h2, "Determinism: two identical runs give the same state hash (" & $h1 & ")")
 
 ; ############################################################################################
+; rotation helper
+; ############################################################################################
+Local $fRx, $fRy
+_V2_RotatePoint(1, 0, 0, $fRx, $fRy)
+Check($fRx = 1 And $fRy = 0, "Rotate: 0 degrees is identity")
+_V2_RotatePoint(1, 0, 90, $fRx, $fRy)
+Check(Abs($fRx) < 1e-9 And Abs($fRy - 1) < 1e-9, "Rotate: 90 degrees turns (1,0) into (0,1)")
+_V2_RotatePoint(2, 0, 180, $fRx, $fRy)
+Check(Abs($fRx + 2) < 1e-9 And Abs($fRy) < 1e-9, "Rotate: 180 degrees flips")
+_V2_RotatePoint(3, 4, 37, $fRx, $fRy)
+Check(Abs(Sqrt($fRx * $fRx + $fRy * $fRy) - 5) < 1e-9, "Rotate: the length is preserved")
+
+; ############################################################################################
+; world save / load
+; ############################################################################################
+_V2_WorldInit()
+Local $sA = _V2_Spawn(), $sB = _V2_Spawn(), $sC = _V2_Spawn()
+_V2_SetTransform($sA, 12.5, -3.25, 45)
+_V2_SetVelocity($sA, 1.5, -2.5, 0.5)
+_V2_SetCollider($sA, $V2_SHAPE_CIRCLE, 7, 0, 3)
+_V2_SetAnimator($sA, 4, 12)
+_V2_SetLifetime($sA, 2.5)
+_V2_SetTag($sA, 5)
+_V2_SetTransform($sC, 100, 200)
+_V2_Despawn($sB)
+_V2_RngSeed(4242)
+Local $sSaveFile = @TempDir & "\v2_test_world.dat"
+_V2_WorldSave($sSaveFile, "score=42" & @CRLF & "hp=7")
+Local $iRngExpected = _V2_RngNext()
+_V2_WorldInit()
+_V2_Spawn() ; junk that the load must erase
+Local $sExtra = _V2_WorldLoad($sSaveFile)
+Check(@error = 0, "Save: load succeeds")
+Check(_V2_Count() = 2, "Save: entity count restored")
+Check($sExtra = "score=42" & @CRLF & "hp=7", "Save: extra game text round-trips")
+Local $aSvT = _V2_GetTransform($sA)
+Check($aSvT[0] = 12.5 And $aSvT[1] = -3.25 And $aSvT[2] = 45, "Save: transform restored")
+Local $aSvV = _V2_GetVelocity($sA)
+Check($aSvV[0] = 1.5 And $aSvV[2] = 0.5, "Save: velocity restored")
+Check(_V2_Has($sA, $V2_HAS_ANIMATOR + $V2_HAS_LIFETIME), "Save: component mask restored")
+Check(_V2_Tag($sA) = 5, "Save: tag restored")
+Check(_V2_RngNext() = $iRngExpected, "Save: RNG state restored")
+Local $sNew = _V2_Spawn()
+Check($sNew = $sB, "Save: a dead slot is reused after load")
+Local $sForeign = @TempDir & "\v2_test_foreign.txt"
+Local $hForeign = FileOpen($sForeign, 2)
+FileWriteLine($hForeign, "not a world file")
+FileClose($hForeign)
+Local $sBad = _V2_WorldLoad($sForeign)
+Check(@error = 2, "Save: a foreign file is refused")
+FileDelete($sSaveFile)
+FileDelete($sForeign)
+
+; ############################################################################################
 ; audio (the checks are skipped when the machine has no audio device)
 ; ############################################################################################
 Local $sWav = @TempDir & "\v2_test_tone.wav"

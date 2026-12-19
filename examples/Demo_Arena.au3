@@ -25,6 +25,7 @@ Global $texPlayer = -1, $texEnemy = -1, $texBullet = -1
 Global $tSpawn = 0, $tFire = 0
 Global $fAuto = False
 Global $hArenaLog = 0
+Global $sSavePath = @ScriptDir & "\arena_save.dat", $bSaveTested = False, $bLoadTried = False, $iSavedCount = -1
 
 Main()
 Exit 0
@@ -35,6 +36,8 @@ Func Main()
 	If Not _V2_AppInit("Vesper Arena " & $V2_VERSION, 960, 640) Then Exit 1
 	_V2_PhysicsInit(64)
 	_V2_InputWatch("r")
+	_V2_InputWatch(0x74) ; F5 save
+	_V2_InputWatch(0x78) ; F9 load
 	Local $aLeft[2] = ["a", 0x25], $aRight[2] = ["d", 0x27], $aUp[2] = ["w", 0x26], $aDown[2] = ["s", 0x28]
 	_V2_InputBind("left", $aLeft)
 	_V2_InputBind("right", $aRight)
@@ -93,6 +96,9 @@ Func ArenaEnter()
 	$kills = 0
 	$pairsSeen = 0
 	$gameOver = False
+	$bSaveTested = False
+	$bLoadTried = False
+	$iSavedCount = -1
 	$ePlayer = _V2_Spawn()
 	_V2_SetTransform($ePlayer, 640, 400)
 	_V2_SetCollider($ePlayer, $V2_SHAPE_AABB, 10, 10, 1)
@@ -109,7 +115,33 @@ EndFunc   ;==>ArenaEnter
 
 Func ArenaExit()
 	ArenaLog("exit: score=" & $score & " kills=" & $kills & " pairs=" & $pairsSeen & " frames=" & _V2_AppFrames())
+	If $fAuto Then FileDelete($sSavePath)
 EndFunc   ;==>ArenaExit
+
+; Reads "key=value" lines back from a world save.
+Func RestoreExtra($sExtra)
+	Local $aLines = StringSplit($sExtra, @CRLF, 2)
+	For $l = 0 To UBound($aLines) - 1
+		Local $aKV = StringSplit($aLines[$l], "=", 2)
+		If UBound($aKV) < 2 Then ContinueLoop
+		Switch $aKV[0]
+			Case "score"
+				$score = Int($aKV[1])
+			Case "hp"
+				$hp = Int($aKV[1])
+		EndSwitch
+	Next
+EndFunc   ;==>RestoreExtra
+
+; After a load the player may sit in another slot: find it by its tag.
+Func ReacquirePlayer()
+	Local $aQ = _V2_QueryTag($TAG_PLAYER)
+	If UBound($aQ) > 0 Then
+		$ePlayer = $aQ[0]
+	Else
+		$ePlayer = -1
+	EndIf
+EndFunc   ;==>ReacquirePlayer
 
 Func ArenaUpdate()
 	; restart
@@ -226,6 +258,35 @@ Func ArenaUpdate()
 		ArenaLog("game over: score=" & $score & " kills=" & $kills)
 	EndIf
 
+	; --- save / load: F5 saves, F9 loads (the world plus score and hp as extra text) ---
+	If Not $fAuto Then
+		If _V2_KeyPressed(0x74) Then
+			If _V2_WorldSave($sSavePath, "score=" & $score & @CRLF & "hp=" & $hp) Then ArenaLog("saved to " & $sSavePath)
+		EndIf
+		If _V2_KeyPressed(0x78) Then
+			Local $sLoaded = _V2_WorldLoad($sSavePath)
+			If Not @error Then
+				RestoreExtra($sLoaded)
+				ReacquirePlayer()
+				ArenaLog("loaded from " & $sSavePath)
+			EndIf
+		EndIf
+	Else
+		; the integration test: save after frame 40, load after frame 70, the counts
+		; must match (state machine, not an exact frame number: a frame can run
+		; several fixed steps, so an exact match could be missed)
+		If $iSavedCount < 0 And _V2_AppFrames() >= 40 Then
+			_V2_WorldSave($sSavePath, "score=" & $score & @CRLF & "hp=" & $hp)
+			$iSavedCount = _V2_Count()
+			ArenaLog("auto: saved " & $iSavedCount & " entities at frame " & _V2_AppFrames())
+		ElseIf $iSavedCount > 0 And Not $bSaveTested And Not $bLoadTried And _V2_AppFrames() >= 70 Then
+			$bLoadTried = True
+			Local $sLoaded = _V2_WorldLoad($sSavePath)
+			$bSaveTested = (@error = 0 And _V2_Count() = $iSavedCount And StringInStr($sLoaded, "score=") > 0)
+			ArenaLog("auto: loaded, count=" & _V2_Count() & " expected=" & $iSavedCount & " tested=" & $bSaveTested)
+		EndIf
+	EndIf
+
 	; --- spawns and firing ---
 	If Not $gameOver And TimerDiff($tSpawn) > 1500 And CountEnemies() < 12 Then
 		$tSpawn = TimerInit()
@@ -240,7 +301,7 @@ Func ArenaUpdate()
 	; the -auto run is a real integration test: kills, pairs and frames must exist
 	If $fAuto Then
 		If Mod(_V2_AppFrames(), 60) = 0 Then ArenaLog("t=" & _V2_AppFrames() & " kills=" & $kills & " pairs=" & $pairsSeen & " hp=" & $hp & " entities=" & _V2_Count())
-		_V2_AppSetResult($kills > 0 And $pairsSeen > 0 And _V2_AppFrames() > 30)
+		_V2_AppSetResult($kills > 0 And $pairsSeen > 0 And $bSaveTested And _V2_AppFrames() > 30)
 	EndIf
 EndFunc   ;==>ArenaUpdate
 

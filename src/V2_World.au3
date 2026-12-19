@@ -260,6 +260,132 @@ Func _V2_Bounds($id)
 EndFunc   ;==>_V2_Bounds
 
 ; ############################################################################################
+; save / load: the whole world as a small versioned text file
+; ############################################################################################
+
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_WorldSave
+; Description ...: Writes every living entity with its components to a text file.
+; Syntax ........: _V2_WorldSave($sPath[, $sExtra = ""])
+; Parameters ....: $sPath  - Destination file.
+;                  $sExtra - Free text for the game (score, hp...), given back by _V2_WorldLoad;
+;                            it may contain line breaks (everything after the X| line is yours).
+; Return values .: Success: 1. Failure: 0 with @error = 1 when the file cannot be written.
+; Remarks .......: The RNG state is saved too, so a loaded world continues exactly like the
+;                  original. The particle pool is effect-only and is not saved.
+; ===============================================================================================================================
+Func _V2_WorldSave($sPath, $sExtra = "")
+	Local $hFile = FileOpen($sPath, 2)
+	If $hFile = -1 Then Return SetError(1, 0, 0)
+	FileWriteLine($hFile, "VESPER2D WORLD 1")
+	FileWriteLine($hFile, "next|" & $__V2_Next)
+	FileWriteLine($hFile, "rng|" & $__V2_Rng)
+	For $id = 0 To $__V2_Next - 1
+		If Not $__V2_Alive[$id] Then ContinueLoop
+		Local $t = $id * $V2_S_TRANSFORM, $v = $id * $V2_S_VELOCITY, $sp = $id * $V2_S_SPRITE
+		Local $c = $id * $V2_S_COLLIDER, $a = $id * $V2_S_ANIMATOR
+		Local $s = "E|" & $id & "|" & $__V2_Mask[$id] & "|" & $__V2_Tag[$id]
+		$s &= "|" & $__V2_Transform[$t] & "|" & $__V2_Transform[$t + 1] & "|" & $__V2_Transform[$t + 2]
+		$s &= "|" & $__V2_Velocity[$v] & "|" & $__V2_Velocity[$v + 1] & "|" & $__V2_Velocity[$v + 2]
+		$s &= "|" & $__V2_Sprite[$sp] & "|" & $__V2_Sprite[$sp + 1] & "|" & $__V2_Sprite[$sp + 2] & "|" & $__V2_Sprite[$sp + 3] & "|" & $__V2_Sprite[$sp + 4] & "|" & $__V2_Sprite[$sp + 5] & "|" & $__V2_Sprite[$sp + 6]
+		$s &= "|" & $__V2_Collider[$c] & "|" & $__V2_Collider[$c + 1] & "|" & $__V2_Collider[$c + 2] & "|" & $__V2_Collider[$c + 3]
+		$s &= "|" & $__V2_Animator[$a] & "|" & $__V2_Animator[$a + 1] & "|" & $__V2_Animator[$a + 2] & "|" & $__V2_Animator[$a + 3]
+		$s &= "|" & $__V2_Lifetime[$id]
+		FileWriteLine($hFile, $s)
+	Next
+	; the game's own text comes last: everything after this line is its
+	FileWriteLine($hFile, "X|" & $sExtra)
+	FileClose($hFile)
+	Return 1
+EndFunc   ;==>_V2_WorldSave
+
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_WorldLoad
+; Description ...: Replaces the world with the content of a file written by _V2_WorldSave.
+; Syntax ........: _V2_WorldLoad($sPath)
+; Return values .: Success: the game's extra text ("" when none), @error = 0.
+;                  Failure: "", with @error = 1 (missing/unreadable file) or 2 (not a Vesper2D
+;                  world file - the world is then left untouched).
+; Remarks .......: The RNG state is restored; the free list is rebuilt from the dead slots.
+; ===============================================================================================================================
+Func _V2_WorldLoad($sPath)
+	If Not FileExists($sPath) Then Return SetError(1, 0, "")
+	Local $hFile = FileOpen($sPath, 0)
+	If $hFile = -1 Then Return SetError(1, 0, "")
+	Local $sHeader = FileReadLine($hFile)
+	If $sHeader <> "VESPER2D WORLD 1" Then
+		FileClose($hFile)
+		Return SetError(2, 0, "")
+	EndIf
+	_V2_WorldInit()
+	; stale slots from the previous world must not come back alive
+	For $id = 0 To $V2_MAX_ENTITIES - 1
+		$__V2_Alive[$id] = 0
+	Next
+	Local $iNext = 0, $iUsed = 0, $sExtra = "", $bExtra = False
+	While True
+		Local $sLine = FileReadLine($hFile)
+		If @error Then ExitLoop
+		If StringLeft($sLine, 2) = "X|" Then
+			$sExtra = StringMid($sLine, 3)
+			$bExtra = True
+			While True
+				Local $sMore = FileReadLine($hFile)
+				If @error Then ExitLoop
+				$sExtra &= @CRLF & $sMore
+			WEnd
+			ExitLoop
+		EndIf
+		Local $aF = StringSplit($sLine, "|", 2) ; $STR_NOCOUNT
+		If Not IsArray($aF) Then ContinueLoop
+		Switch $aF[0]
+			Case "next"
+				$iNext = Int($aF[1])
+			Case "rng"
+				$__V2_Rng = Int($aF[1])
+			Case "E"
+				If UBound($aF) < 26 Then ContinueLoop
+				Local $id = Int($aF[1])
+				If $id < 0 Or $id >= $V2_MAX_ENTITIES Then ContinueLoop
+				$__V2_Alive[$id] = 1
+				$__V2_Mask[$id] = Int($aF[2])
+				$__V2_Tag[$id] = Int($aF[3])
+				Local $t = $id * $V2_S_TRANSFORM, $v = $id * $V2_S_VELOCITY, $sp = $id * $V2_S_SPRITE
+				Local $c = $id * $V2_S_COLLIDER, $a = $id * $V2_S_ANIMATOR
+				For $j = 0 To $V2_S_TRANSFORM - 1
+					$__V2_Transform[$t + $j] = Number($aF[4 + $j])
+				Next
+				For $j = 0 To $V2_S_VELOCITY - 1
+					$__V2_Velocity[$v + $j] = Number($aF[7 + $j])
+				Next
+				For $j = 0 To $V2_S_SPRITE - 1
+					$__V2_Sprite[$sp + $j] = Number($aF[10 + $j])
+				Next
+				For $j = 0 To $V2_S_COLLIDER - 1
+					$__V2_Collider[$c + $j] = Number($aF[17 + $j])
+				Next
+				For $j = 0 To $V2_S_ANIMATOR - 1
+					$__V2_Animator[$a + $j] = Number($aF[21 + $j])
+				Next
+				$__V2_Lifetime[$id] = Number($aF[25])
+				$iUsed += 1
+		EndSwitch
+	WEnd
+	FileClose($hFile)
+	$__V2_Next = $iNext
+	$__V2_Used = $iUsed
+	$__V2_FreeTop = 0
+	For $id = 0 To $__V2_Next - 1
+		If Not $__V2_Alive[$id] Then
+			$__V2_Free[$__V2_FreeTop] = $id
+			$__V2_FreeTop += 1
+		EndIf
+	Next
+	If $bExtra Then Return $sExtra
+	Return ""
+EndFunc   ;==>_V2_WorldLoad
+
+; ############################################################################################
 ; systems - tight loops over the component arrays, no per-entity function call
 ; ############################################################################################
 

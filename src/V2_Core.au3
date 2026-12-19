@@ -115,6 +115,25 @@ Func _V2_AngleTo($fX0, $fY0, $fX1, $fY1)
 EndFunc   ;==>_V2_AngleTo
 
 ; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_RotatePoint
+; Description ...: Rotates a point around the origin, in degrees (GDI axes: Y grows down,
+;                  a positive angle turns clockwise on screen).
+; Syntax ........: _V2_RotatePoint($fX, $fY, $fAngleDeg, Byref $fRx, Byref $fRy)
+; Return values .: Nothing; the result is in $fRx / $fRy.
+; ===============================================================================================================================
+Func _V2_RotatePoint($fX, $fY, $fAngleDeg, ByRef $fRx, ByRef $fRy)
+	If $fAngleDeg = 0 Then
+		$fRx = $fX
+		$fRy = $fY
+		Return
+	EndIf
+	Local $fRad = $fAngleDeg * $V2_DEG2RAD
+	Local $fCos = Cos($fRad), $fSin = Sin($fRad)
+	$fRx = $fX * $fCos - $fY * $fSin
+	$fRy = $fX * $fSin + $fY * $fCos
+EndFunc   ;==>_V2_RotatePoint
+
+; #FUNCTION# ====================================================================================================================
 ; Name ..........: _V2_Dist2
 ; Description ...: Squared distance between two points (cheap for comparisons).
 ; ===============================================================================================================================
