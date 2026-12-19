@@ -5,6 +5,7 @@
 
 #include-once
 #include "V2_Core.au3"
+#include "V2_Render.au3"
 
 Global Const $V2_MAX_PARTICLES = 1024
 Global $__V2_ParX[$V2_MAX_PARTICLES], $__V2_ParY[$V2_MAX_PARTICLES]

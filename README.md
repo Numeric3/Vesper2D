@@ -3,7 +3,7 @@
 **A data-oriented 2D game engine for AutoIt** - deterministic fixed-timestep simulation,
 spatial-hash collisions, a cached tilemap renderer, and a test suite that runs headless.
 
-`AutoIt 3.3.16+` · `x86 / x64` · `70 unit checks` · `5 examples`
+`AutoIt 3.3.16+` · `x86 / x64` · `79 unit checks` · `6 examples`
 
 ![the arena demo](screenshot.png)
 
@@ -125,9 +125,10 @@ src\
   V2_Input.au3            watched keys, edges, action bindings, mouse
   V2_Assets.au3           textures (file or generated), tilemaps
   V2_Render.au3           GDI double-buffered renderer, camera, HUD text, tilemap cache
+  V2_Audio.au3            music and sound effects through the official Sound.au3 (MCI)
   V2_Particles.au3        fixed-capacity particle effects
   V2_Scene.au3            scene stack, application runner (-auto, -shot, -debug)
-examples\                 Demo_Arena, Ex_Minimal, Ex_Sandbox, Ex_Tank, Ex_Avion
+examples\                 Demo_Arena, Ex_Minimal, Ex_Audio, Ex_Sandbox, Ex_Tank, Ex_Avion
 tests\                    Test_Vesper2D.au3 (unit suite), Run_Examples.au3
 ```
 
@@ -182,6 +183,14 @@ _V2_RenderText("HUD", 10, 10, 0xFFFFFF) ; window coordinates
 $bAuto = _V2_AppParseArgs()              ; -auto, -debug, -shot <file>
 _V2_AppRun()
 _V2_AppQuit()
+
+; --- audio: music + effects through the official Sound.au3 (MCI) ----------------
+_V2_MusicPlay("theme.wav", True)          ; one looping track
+_V2_MusicPause() / _V2_MusicResume() / _V2_MusicStop()
+_V2_MusicPosition()                      ; seconds
+_V2_SfxPlay("hit.wav")                    ; fire and forget, 4 channels
+_V2_AudioUpdate()                        ; once per frame: loops the music, frees the sfx
+_V2_AudioWavCreate("tone.wav", 440, 300)  ; generate a test tone - no asset needed
 ```
 
 ## Examples
@@ -190,6 +199,7 @@ _V2_AppQuit()
 |---|---|
 | `Demo_Arena.au3` | the full stack: tilemap walls, camera, chasing enemies, bullets, pairs, particles, score, game over, restart |
 | `Ex_Minimal.au3` | the smallest complete game - the recommended first read |
+| `Ex_Audio.au3` | music, sound effects and generated WAVs through the official Sound.au3 |
 | `Ex_Sandbox.au3` | the GEngin Sand Box port: two circles, mouse following, exact collision |
 | `Ex_Tank.au3` | the GEngin Tank port: inertia, turret aiming (`_V2_AngleTo`), shells with a lifetime |
 | `Ex_Avion.au3` | the GEngin Avion port: plane with inertia and bounce, engine trail, bullets, starfield |
@@ -197,17 +207,19 @@ _V2_AppQuit()
 ## Tests
 
 ```
-AutoIt3.exe tests\Test_Vesper2D.au3     ; 70 unit checks
-AutoIt3.exe tests\Run_Examples.au3      ; runs the 5 examples with -auto -shot
+AutoIt3.exe tests\Test_Vesper2D.au3     ; 79 unit checks
+AutoIt3.exe tests\Run_Examples.au3      ; runs the 6 examples with -auto -shot
 ```
 
 `Test_Vesper2D.au3` covers math and collision primitives, the RNG (determinism,
 ranges, full 32-bit range), the fixed timestep (accumulator, spiral-of-death cap,
 alpha), the world (spawn/despawn/reuse, masks, movement, lifetime, tags), the
 spatial hash (**pair list identical to brute force**), separation, tilemaps,
-input edges, particles, and a whole-simulation determinism hash.
+input edges, particles, audio (music state, position, pause, sfx recycling -
+skipped when the machine has no audio device), and a whole-simulation
+determinism hash.
 
-Latest run: **70 passed, 0 failed** (x86 and x64) and **5/5 examples passed**
+Latest run: **79 passed, 0 failed** (x86 and x64) and **6/6 examples passed**
 (x86 and x64), each screenshot checked to be non-empty.
 
 ## Performance
@@ -237,10 +249,13 @@ Each one came from a measurement on the reference machine, not from a habit:
 - **Spatial hash with intrusive buckets.** No allocation per frame; the cell of each entity
   is double-checked after the bucket match.
 - **Tilemap rasterised once.** One blit per frame instead of one `FillRect` per tile.
+- **The official standard library first.** Every GDI call goes through the
+  `_WinAPI_*` wrapper when one exists (AutoIt ships them), and the audio layer is
+  the official `Sound.au3` - less code to own, and the wrappers are the documented
+  behaviour of the platform.
 
 ## Roadmap
 
 - Sprite rotation (a `PlgBlt` path) - the one GEngin feature not ported.
-- Audio: an interface for MediaFoundation's play session (music and effects).
 - Video textures: MediaFoundation frames as animated game backgrounds.
 - World save/load (the pools are plain arrays).

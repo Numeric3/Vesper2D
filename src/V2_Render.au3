@@ -3,15 +3,16 @@
 ; Presentation: everything is drawn into an offscreen 32 bpp DIB and shown with
 ; one BitBlt per frame (no flicker, one DWM round-trip). GDI was measured 2-3x
 ; faster than a Direct2D software target for many small primitives, and it needs
-; no external UDF - the D2D backend of the workspace stays available for
-; effects, but a game engine draws hundreds of sprites per frame, GDI wins.
+; no external UDF - the Direct2D stack of the workspace stays available for
+; effects, but a game engine draws hundreds of sprites per frame: GDI wins.
 ;
-; The camera is a simple world -> screen offset plus an integer zoom; every draw
-; call culls what falls outside the window.
+; Every GDI call goes through the official _WinAPI_* wrappers where one exists
+; (AutoIt's standard library); Ellipse and SetTextColor have none and stay raw.
 #EndRegion
 
 #include-once
 #include <WindowsConstants.au3>
+#include <WinAPI.au3>
 #include "V2_Core.au3"
 #include "V2_World.au3"
 #include "V2_Assets.au3"
@@ -22,7 +23,6 @@ Global $__V2_RCamX = 0, $__V2_RCamY = 0, $__V2_RCamZoom = 1
 Global $__V2_BrushColors[64], $__V2_BrushHandles[64], $__V2_BrushCount = 0
 Global $__V2_PenColors[64], $__V2_PenHandles[64], $__V2_PenCount = 0
 Global $__V2_RFont = 0
-Global $__V2_RBlend = 0
 Global $__V2_RDrawn = 0 ; draw calls issued this frame (profiler / HUD)
 
 ; #FUNCTION# ====================================================================================================================
@@ -32,14 +32,14 @@ Global $__V2_RDrawn = 0 ; draw calls issued this frame (profiler / HUD)
 ; ===============================================================================================================================
 Func _V2_RenderInit($hWnd)
 	$__V2_RHwnd = $hWnd
-	Local $tRect = DllStructCreate("long left; long top; long right; long bottom")
+	Local $tRect = DllStructCreate($tagRECT)
 	DllCall("user32.dll", "bool", "GetClientRect", "hwnd", $hWnd, "ptr", DllStructGetPtr($tRect))
-	$__V2_RW = DllStructGetData($tRect, "right")
-	$__V2_RH = DllStructGetData($tRect, "bottom")
+	$__V2_RW = DllStructGetData($tRect, "Right")
+	$__V2_RH = DllStructGetData($tRect, "Bottom")
 	If $__V2_RW < 1 Or $__V2_RH < 1 Then Return SetError(1, 0, 0)
-	$__V2_RDc = DllCall("user32.dll", "handle", "GetDC", "hwnd", $hWnd)[0]
+	$__V2_RDc = _WinAPI_GetDC($hWnd)
 	If Not $__V2_RDc Then Return SetError(2, 0, 0)
-	$__V2_RMemDc = DllCall("gdi32.dll", "handle", "CreateCompatibleDC", "handle", $__V2_RDc)[0]
+	$__V2_RMemDc = _WinAPI_CreateCompatibleDC($__V2_RDc)
 	If Not $__V2_RMemDc Then Return SetError(3, 0, 0)
 	Local $tBmi = DllStructCreate("dword biSize; long biWidth; long biHeight; word biPlanes; word biBitCount; dword biCompression; dword biSizeImage; long biXPelsPerMeter; long biYPelsPerMeter; dword biClrUsed; dword biClrImportant")
 	DllStructSetData($tBmi, "biSize", 40)
@@ -47,20 +47,13 @@ Func _V2_RenderInit($hWnd)
 	DllStructSetData($tBmi, "biHeight", -$__V2_RH)
 	DllStructSetData($tBmi, "biPlanes", 1)
 	DllStructSetData($tBmi, "biBitCount", 32)
-	Local $aDib = DllCall("gdi32.dll", "handle", "CreateDIBSection", "handle", $__V2_RMemDc, "ptr", DllStructGetPtr($tBmi), "uint", 0, "ptr*", 0, "handle", 0, "dword", 0)
-	If @error Or Not $aDib[0] Then Return SetError(4, @error, 0)
-	$__V2_RDib = $aDib[0]
-	$__V2_ROldBmp = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $__V2_RDib)[0]
+	Local $pBits = 0
+	$__V2_RDib = _WinAPI_CreateDIBSection($__V2_RMemDc, $tBmi, 0, $pBits)
+	If Not $__V2_RDib Then Return SetError(4, 0, 0)
+	$__V2_ROldBmp = _WinAPI_SelectObject($__V2_RMemDc, $__V2_RDib)
 	$__V2_BrushCount = 0
 	$__V2_PenCount = 0
-	Local $aFont = DllCall("gdi32.dll", "handle", "CreateFontW", "int", -14, "int", 0, "int", 0, "int", 0, "int", 400, "dword", 0, "dword", 0, "dword", 0, "dword", 0, "dword", 0, "dword", 0, "dword", 0, "dword", 0, "wstr", "Consolas")
-	$__V2_RFont = IsArray($aFont) ? $aFont[0] : 0
-	Local $tBF = DllStructCreate("byte BlendOp; byte BlendFlags; byte SourceConstantAlpha; byte AlphaFormat")
-	DllStructSetData($tBF, "BlendOp", 0)
-	DllStructSetData($tBF, "BlendFlags", 0)
-	DllStructSetData($tBF, "SourceConstantAlpha", 255)
-	DllStructSetData($tBF, "AlphaFormat", 1) ; AC_SRC_ALPHA: per-pixel alpha
-	$__V2_RBlend = $tBF
+	$__V2_RFont = _WinAPI_CreateFontEx(-14, 0, 0, 0, 400, False, False, False, 0, 0, 0, 0, 0, "Consolas")
 	Return 1
 EndFunc   ;==>_V2_RenderInit
 
@@ -70,10 +63,10 @@ EndFunc   ;==>_V2_RenderInit
 ; ===============================================================================================================================
 Func _V2_RenderShutdown()
 	For $k = 0 To $__V2_BrushCount - 1
-		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $__V2_BrushHandles[$k])
+		_WinAPI_DeleteObject($__V2_BrushHandles[$k])
 	Next
 	For $k = 0 To $__V2_PenCount - 1
-		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $__V2_PenHandles[$k])
+		_WinAPI_DeleteObject($__V2_PenHandles[$k])
 	Next
 	$__V2_BrushCount = 0
 	$__V2_PenCount = 0
@@ -81,19 +74,19 @@ Func _V2_RenderShutdown()
 	; the tilemap caches own a DC each, with their DIB still selected
 	For $k = 0 To $__V2_TmCount - 1
 		Local $m = $__V2_Tm[$k]
-		If $m["cacheDc"] Then DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $m["cacheDc"])
-		If $m["cacheBmp"] Then DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $m["cacheBmp"])
+		If $m["cacheDc"] Then _WinAPI_DeleteDC($m["cacheDc"])
+		If $m["cacheBmp"] Then _WinAPI_DeleteObject($m["cacheBmp"])
 		$m["cacheDc"] = 0
 		$m["cacheBmp"] = 0
 		$__V2_Tm[$k] = $m
 	Next
-	If $__V2_RFont Then DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $__V2_RFont)
+	If $__V2_RFont Then _WinAPI_DeleteObject($__V2_RFont)
 	If $__V2_RMemDc Then
-		DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $__V2_ROldBmp)
-		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $__V2_RDib)
-		DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $__V2_RMemDc)
+		_WinAPI_SelectObject($__V2_RMemDc, $__V2_ROldBmp)
+		_WinAPI_DeleteObject($__V2_RDib)
+		_WinAPI_DeleteDC($__V2_RMemDc)
 	EndIf
-	If $__V2_RDc Then DllCall("user32.dll", "int", "ReleaseDC", "hwnd", $__V2_RHwnd, "handle", $__V2_RDc)
+	If $__V2_RDc Then _WinAPI_ReleaseDC($__V2_RHwnd, $__V2_RDc)
 	$__V2_RMemDc = 0
 	$__V2_RDc = 0
 	$__V2_RDib = 0
@@ -118,11 +111,10 @@ EndFunc   ;==>_V2_RenderHeight
 ; ===============================================================================================================================
 Func _V2_RenderBegin($iClearColor = 0x000000)
 	$__V2_RDrawn = 0
-	Local $hBrush = __V2_Brush($iClearColor)
-	Local $tAll = DllStructCreate("long left; long top; long right; long bottom")
-	DllStructSetData($tAll, "right", $__V2_RW)
-	DllStructSetData($tAll, "bottom", $__V2_RH)
-	DllCall("user32.dll", "int", "FillRect", "handle", $__V2_RMemDc, "ptr", DllStructGetPtr($tAll), "handle", $hBrush)
+	Local $tAll = DllStructCreate($tagRECT)
+	DllStructSetData($tAll, "Right", $__V2_RW)
+	DllStructSetData($tAll, "Bottom", $__V2_RH)
+	_WinAPI_FillRect($__V2_RMemDc, $tAll, __V2_Brush($iClearColor))
 EndFunc   ;==>_V2_RenderBegin
 
 ; #FUNCTION# ====================================================================================================================
@@ -130,7 +122,7 @@ EndFunc   ;==>_V2_RenderBegin
 ; Description ...: Shows the back buffer with one BitBlt.
 ; ===============================================================================================================================
 Func _V2_RenderEnd()
-	DllCall("gdi32.dll", "bool", "BitBlt", "handle", $__V2_RDc, "int", 0, "int", 0, "int", $__V2_RW, "int", $__V2_RH, "handle", $__V2_RMemDc, "int", 0, "int", 0, "dword", 0x00CC0020)
+	_WinAPI_BitBlt($__V2_RDc, 0, 0, $__V2_RW, $__V2_RH, $__V2_RMemDc, 0, 0, $SRCCOPY)
 EndFunc   ;==>_V2_RenderEnd
 
 ; #FUNCTION# ====================================================================================================================
@@ -180,8 +172,8 @@ Func __V2_Brush($iColor)
 	For $k = 0 To $__V2_BrushCount - 1
 		If $__V2_BrushColors[$k] = $iColor Then Return $__V2_BrushHandles[$k]
 	Next
-	If $__V2_BrushCount >= 64 Then Return DllCall("gdi32.dll", "handle", "GetStockObject", "int", 0)[0] ; WHITE_BRUSH
-	Local $h = DllCall("gdi32.dll", "handle", "CreateSolidBrush", "dword", _V2_ColorRef($iColor))[0]
+	If $__V2_BrushCount >= 64 Then Return _WinAPI_GetStockObject($WHITE_BRUSH)
+	Local $h = _WinAPI_CreateSolidBrush(_V2_ColorRef($iColor))
 	$__V2_BrushColors[$__V2_BrushCount] = $iColor
 	$__V2_BrushHandles[$__V2_BrushCount] = $h
 	$__V2_BrushCount += 1
@@ -192,8 +184,8 @@ Func __V2_Pen($iColor)
 	For $k = 0 To $__V2_PenCount - 1
 		If $__V2_PenColors[$k] = $iColor Then Return $__V2_PenHandles[$k]
 	Next
-	If $__V2_PenCount >= 64 Then Return DllCall("gdi32.dll", "handle", "GetStockObject", "int", 8)[0] ; BLACK_PEN
-	Local $h = DllCall("gdi32.dll", "handle", "CreatePen", "int", 0, "int", 1, "dword", _V2_ColorRef($iColor))[0]
+	If $__V2_PenCount >= 64 Then Return _WinAPI_GetStockObject($BLACK_PEN)
+	Local $h = _WinAPI_CreatePen($PS_SOLID, 1, _V2_ColorRef($iColor))
 	$__V2_PenColors[$__V2_PenCount] = $iColor
 	$__V2_PenHandles[$__V2_PenCount] = $h
 	$__V2_PenCount += 1
@@ -209,19 +201,19 @@ Func _V2_RenderRect($fX, $fY, $fW, $fH, $iColor, $bFilled = True)
 	Local $fSw = $fW * $__V2_RCamZoom, $fSh = $fH * $__V2_RCamZoom
 	If $fSx > $__V2_RW Or $fSy > $__V2_RH Or $fSx + $fSw < 0 Or $fSy + $fSh < 0 Then Return
 	$__V2_RDrawn += 1
-	Local $tRect = DllStructCreate("long left; long top; long right; long bottom")
-	DllStructSetData($tRect, "left", $fSx)
-	DllStructSetData($tRect, "top", $fSy)
-	DllStructSetData($tRect, "right", $fSx + $fSw)
-	DllStructSetData($tRect, "bottom", $fSy + $fSh)
+	Local $tRect = DllStructCreate($tagRECT)
+	DllStructSetData($tRect, "Left", $fSx)
+	DllStructSetData($tRect, "Top", $fSy)
+	DllStructSetData($tRect, "Right", $fSx + $fSw)
+	DllStructSetData($tRect, "Bottom", $fSy + $fSh)
 	If $bFilled Then
-		DllCall("user32.dll", "int", "FillRect", "handle", $__V2_RMemDc, "ptr", DllStructGetPtr($tRect), "handle", __V2_Brush($iColor))
+		_WinAPI_FillRect($__V2_RMemDc, $tRect, __V2_Brush($iColor))
 	Else
-		Local $hOld = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", __V2_Pen($iColor))[0]
-		Local $hOldB = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", DllCall("gdi32.dll", "handle", "GetStockObject", "int", 5)[0])[0] ; NULL_BRUSH
-		DllCall("user32.dll", "int", "Rectangle", "handle", $__V2_RMemDc, "int", $fSx, "int", $fSy, "int", $fSx + $fSw, "int", $fSy + $fSh)
-		DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $hOld)
-		DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $hOldB)
+		Local $hOld = _WinAPI_SelectObject($__V2_RMemDc, __V2_Pen($iColor))
+		Local $hOldB = _WinAPI_SelectObject($__V2_RMemDc, _WinAPI_GetStockObject($NULL_BRUSH))
+		_WinAPI_Rectangle($__V2_RMemDc, $tRect)
+		_WinAPI_SelectObject($__V2_RMemDc, $hOld)
+		_WinAPI_SelectObject($__V2_RMemDc, $hOldB)
 	EndIf
 EndFunc   ;==>_V2_RenderRect
 
@@ -231,12 +223,12 @@ EndFunc   ;==>_V2_RenderRect
 ; ===============================================================================================================================
 Func _V2_RenderScreenRect($fX, $fY, $fW, $fH, $iColor)
 	$__V2_RDrawn += 1
-	Local $tRect = DllStructCreate("long left; long top; long right; long bottom")
-	DllStructSetData($tRect, "left", $fX)
-	DllStructSetData($tRect, "top", $fY)
-	DllStructSetData($tRect, "right", $fX + $fW)
-	DllStructSetData($tRect, "bottom", $fY + $fH)
-	DllCall("user32.dll", "int", "FillRect", "handle", $__V2_RMemDc, "ptr", DllStructGetPtr($tRect), "handle", __V2_Brush($iColor))
+	Local $tRect = DllStructCreate($tagRECT)
+	DllStructSetData($tRect, "Left", $fX)
+	DllStructSetData($tRect, "Top", $fY)
+	DllStructSetData($tRect, "Right", $fX + $fW)
+	DllStructSetData($tRect, "Bottom", $fY + $fH)
+	_WinAPI_FillRect($__V2_RMemDc, $tRect, __V2_Brush($iColor))
 EndFunc   ;==>_V2_RenderScreenRect
 
 ; #FUNCTION# ====================================================================================================================
@@ -250,14 +242,19 @@ Func _V2_RenderCircle($fX, $fY, $fR, $iColor, $bFilled = True)
 	$__V2_RDrawn += 1
 	Local $hOldB
 	If $bFilled Then
-		$hOldB = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", __V2_Brush($iColor))[0]
+		$hOldB = _WinAPI_SelectObject($__V2_RMemDc, __V2_Brush($iColor))
 	Else
-		$hOldB = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", DllCall("gdi32.dll", "handle", "GetStockObject", "int", 5)[0])[0] ; NULL_BRUSH
+		$hOldB = _WinAPI_SelectObject($__V2_RMemDc, _WinAPI_GetStockObject($NULL_BRUSH))
 	EndIf
-	Local $hOldP = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", __V2_Pen($iColor))[0]
-	DllCall("gdi32.dll", "bool", "Ellipse", "handle", $__V2_RMemDc, "int", $fSx - $fSr, "int", $fSy - $fSr, "int", $fSx + $fSr, "int", $fSy + $fSr)
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $hOldB)
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $hOldP)
+	Local $hOldP = _WinAPI_SelectObject($__V2_RMemDc, __V2_Pen($iColor))
+	Local $tRect = DllStructCreate($tagRECT)
+	DllStructSetData($tRect, "Left", $fSx - $fSr)
+	DllStructSetData($tRect, "Top", $fSy - $fSr)
+	DllStructSetData($tRect, "Right", $fSx + $fSr)
+	DllStructSetData($tRect, "Bottom", $fSy + $fSr)
+	_WinAPI_Ellipse($__V2_RMemDc, $tRect)
+	_WinAPI_SelectObject($__V2_RMemDc, $hOldB)
+	_WinAPI_SelectObject($__V2_RMemDc, $hOldP)
 EndFunc   ;==>_V2_RenderCircle
 
 ; #FUNCTION# ====================================================================================================================
@@ -266,10 +263,10 @@ EndFunc   ;==>_V2_RenderCircle
 ; ===============================================================================================================================
 Func _V2_RenderLine($fX0, $fY0, $fX1, $fY1, $iColor)
 	$__V2_RDrawn += 1
-	Local $hOldP = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", __V2_Pen($iColor))[0]
-	DllCall("gdi32.dll", "bool", "MoveToEx", "handle", $__V2_RMemDc, "int", ($fX0 - $__V2_RCamX) * $__V2_RCamZoom, "int", ($fY0 - $__V2_RCamY) * $__V2_RCamZoom, "ptr", 0)
-	DllCall("gdi32.dll", "bool", "LineTo", "handle", $__V2_RMemDc, "int", ($fX1 - $__V2_RCamX) * $__V2_RCamZoom, "int", ($fY1 - $__V2_RCamY) * $__V2_RCamZoom)
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $hOldP)
+	Local $hOldP = _WinAPI_SelectObject($__V2_RMemDc, __V2_Pen($iColor))
+	_WinAPI_MoveToEx($__V2_RMemDc, ($fX0 - $__V2_RCamX) * $__V2_RCamZoom, ($fY0 - $__V2_RCamY) * $__V2_RCamZoom)
+	_WinAPI_LineTo($__V2_RMemDc, ($fX1 - $__V2_RCamX) * $__V2_RCamZoom, ($fY1 - $__V2_RCamY) * $__V2_RCamZoom)
+	_WinAPI_SelectObject($__V2_RMemDc, $hOldP)
 EndFunc   ;==>_V2_RenderLine
 
 ; #FUNCTION# ====================================================================================================================
@@ -278,11 +275,11 @@ EndFunc   ;==>_V2_RenderLine
 ; ===============================================================================================================================
 Func _V2_RenderText($sText, $fX, $fY, $iColor = 0xFFFFFF)
 	$__V2_RDrawn += 1
-	Local $hOldF = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $__V2_RFont)[0]
+	Local $hOldF = _WinAPI_SelectObject($__V2_RMemDc, $__V2_RFont)
 	DllCall("gdi32.dll", "dword", "SetTextColor", "handle", $__V2_RMemDc, "dword", _V2_ColorRef($iColor))
-	DllCall("gdi32.dll", "dword", "SetBkMode", "handle", $__V2_RMemDc, "int", 1) ; TRANSPARENT
-	DllCall("gdi32.dll", "bool", "TextOutW", "handle", $__V2_RMemDc, "int", $fX, "int", $fY, "wstr", $sText, "int", StringLen($sText))
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $__V2_RMemDc, "handle", $hOldF)
+	_WinAPI_SetBkMode($__V2_RMemDc, $TRANSPARENT)
+	_WinAPI_TextOut($__V2_RMemDc, $fX, $fY, $sText)
+	_WinAPI_SelectObject($__V2_RMemDc, $hOldF)
 EndFunc   ;==>_V2_RenderText
 
 ; #FUNCTION# ====================================================================================================================
@@ -301,14 +298,14 @@ Func _V2_RenderSprite($iTex, $fX, $fY, $iSrcX = 0, $iSrcY = 0, $iSrcW = 0, $iSrc
 	Local $fSw = $iSrcW * $fScale * $__V2_RCamZoom, $fSh = $iSrcH * $fScale * $__V2_RCamZoom
 	If $fSx > $__V2_RW Or $fSy > $__V2_RH Or $fSx + $fSw < 0 Or $fSy + $fSh < 0 Then Return 0
 	$__V2_RDrawn += 1
-	Local $hSrcDc = DllCall("gdi32.dll", "handle", "CreateCompatibleDC", "handle", $__V2_RDc)[0]
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $hSrcDc, "handle", $__V2_TexH[$iTex])
+	Local $hSrcDc = _WinAPI_CreateCompatibleDC($__V2_RDc)
+	_WinAPI_SelectObject($hSrcDc, $__V2_TexH[$iTex])
 	If $__V2_TexAlpha[$iTex] Then
-		DllCall("msimg32.dll", "bool", "AlphaBlend", "handle", $__V2_RMemDc, "int", $fSx, "int", $fSy, "int", $fSw, "int", $fSh, "handle", $hSrcDc, "int", $iSrcX, "int", $iSrcY, "int", $iSrcW, "int", $iSrcH, "ptr", DllStructGetPtr($__V2_RBlend))
+		_WinAPI_AlphaBlend($__V2_RMemDc, $fSx, $fSy, $fSw, $fSh, $hSrcDc, $iSrcX, $iSrcY, $iSrcW, $iSrcH, 255, True)
 	Else
-		DllCall("msimg32.dll", "bool", "TransparentBlt", "handle", $__V2_RMemDc, "int", $fSx, "int", $fSy, "int", $fSw, "int", $fSh, "handle", $hSrcDc, "int", $iSrcX, "int", $iSrcY, "int", $iSrcW, "int", $iSrcH, "dword", 0xFF00FF)
+		_WinAPI_TransparentBlt($__V2_RMemDc, $fSx, $fSy, $fSw, $fSh, $hSrcDc, $iSrcX, $iSrcY, $iSrcW, $iSrcH, 0xFF00FF)
 	EndIf
-	DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $hSrcDc)
+	_WinAPI_DeleteDC($hSrcDc)
 	Return 1
 EndFunc   ;==>_V2_RenderSprite
 
@@ -358,7 +355,7 @@ Func _V2_RenderTilemap($tm)
 	If Not $m["cacheBmp"] Then Return 0
 	Local $iBltX = -$__V2_RCamX * $__V2_RCamZoom, $iBltY = -$__V2_RCamY * $__V2_RCamZoom
 	$__V2_RDrawn += 1
-	DllCall("gdi32.dll", "bool", "BitBlt", "handle", $__V2_RMemDc, "int", $iBltX, "int", $iBltY, "int", $m["cols"] * $m["size"] * $__V2_RCamZoom, "int", $m["rows"] * $m["size"] * $__V2_RCamZoom, "handle", $m["cacheDc"], "int", 0, "int", 0, "dword", 0x00CC0020)
+	_WinAPI_BitBlt($__V2_RMemDc, $iBltX, $iBltY, $m["cols"] * $m["size"] * $__V2_RCamZoom, $m["rows"] * $m["size"] * $__V2_RCamZoom, $m["cacheDc"], 0, 0, $SRCCOPY)
 	Return 1
 EndFunc   ;==>_V2_RenderTilemap
 
@@ -366,46 +363,47 @@ EndFunc   ;==>_V2_RenderTilemap
 Func _V2_TilemapBuildCache($tm)
 	Local $m = $__V2_Tm[$tm]
 	Local $iW = $m["cols"] * $m["size"], $iH = $m["rows"] * $m["size"]
-	Local $hDc = DllCall("gdi32.dll", "handle", "CreateCompatibleDC", "handle", $__V2_RDc)[0]
+	Local $hDc = _WinAPI_CreateCompatibleDC($__V2_RDc)
 	Local $tBmi = DllStructCreate("dword biSize; long biWidth; long biHeight; word biPlanes; word biBitCount; dword biCompression; dword biSizeImage; long biXPelsPerMeter; long biYPelsPerMeter; dword biClrUsed; dword biClrImportant")
 	DllStructSetData($tBmi, "biSize", 40)
 	DllStructSetData($tBmi, "biWidth", $iW)
 	DllStructSetData($tBmi, "biHeight", -$iH)
 	DllStructSetData($tBmi, "biPlanes", 1)
 	DllStructSetData($tBmi, "biBitCount", 32)
-	Local $aDib = DllCall("gdi32.dll", "handle", "CreateDIBSection", "handle", $hDc, "ptr", DllStructGetPtr($tBmi), "uint", 0, "ptr*", 0, "handle", 0, "dword", 0)
-	If @error Or Not $aDib[0] Then
-		DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $hDc)
+	Local $pBits = 0
+	Local $hDib = _WinAPI_CreateDIBSection($hDc, $tBmi, 0, $pBits)
+	If Not $hDib Then
+		_WinAPI_DeleteDC($hDc)
 		Return 0
 	EndIf
-	Local $hOld = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $hDc, "handle", $aDib[0])[0]
+	Local $hOld = _WinAPI_SelectObject($hDc, $hDib)
 	If Not $hOld Then
-		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $aDib[0])
-		DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $hDc)
+		_WinAPI_DeleteObject($hDib)
+		_WinAPI_DeleteDC($hDc)
 		Return 0
 	EndIf
 	; a dark floor first, so the map does not blit pure black over the background
-	Local $tFloor = DllStructCreate("long left; long top; long right; long bottom")
-	DllStructSetData($tFloor, "right", $iW)
-	DllStructSetData($tFloor, "bottom", $iH)
-	DllCall("user32.dll", "int", "FillRect", "handle", $hDc, "ptr", DllStructGetPtr($tFloor), "handle", __V2_Brush(0x0A0C14))
+	Local $tFloor = DllStructCreate($tagRECT)
+	DllStructSetData($tFloor, "Right", $iW)
+	DllStructSetData($tFloor, "Bottom", $iH)
+	_WinAPI_FillRect($hDc, $tFloor, __V2_Brush(0x0A0C14))
 	; the DIB stays selected in the cache DC for its whole life: releasing it here
 	; would leave an empty DC and every later BitBlt would copy nothing
 	Local $aTiles = $m["tiles"], $aColors = $m["colors"], $iSize = $m["size"], $iCols = $m["cols"]
-	Local $tRect = DllStructCreate("long left; long top; long right; long bottom")
+	Local $tRect = DllStructCreate($tagRECT)
 	For $r = 0 To $m["rows"] - 1
 		For $c = 0 To $iCols - 1
 			Local $iTile = $aTiles[$r * $iCols + $c]
 			If $iTile = 0 Then ContinueLoop
 			Local $iColor = $iTile < 16 ? $aColors[$iTile] : 0x404040
-			DllStructSetData($tRect, "left", $c * $iSize)
-			DllStructSetData($tRect, "top", $r * $iSize)
-			DllStructSetData($tRect, "right", $c * $iSize + $iSize)
-			DllStructSetData($tRect, "bottom", $r * $iSize + $iSize)
-			DllCall("user32.dll", "int", "FillRect", "handle", $hDc, "ptr", DllStructGetPtr($tRect), "handle", __V2_Brush($iColor))
+			DllStructSetData($tRect, "Left", $c * $iSize)
+			DllStructSetData($tRect, "Top", $r * $iSize)
+			DllStructSetData($tRect, "Right", $c * $iSize + $iSize)
+			DllStructSetData($tRect, "Bottom", $r * $iSize + $iSize)
+			_WinAPI_FillRect($hDc, $tRect, __V2_Brush($iColor))
 		Next
 	Next
-	$m["cacheBmp"] = $aDib[0]
+	$m["cacheBmp"] = $hDib
 	$m["cacheDc"] = $hDc
 	$__V2_Tm[$tm] = $m
 	Return 1

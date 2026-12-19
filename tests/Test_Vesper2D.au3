@@ -287,6 +287,40 @@ Local $h1 = SimRun(), $h2 = SimRun()
 Check($h1 = $h2, "Determinism: two identical runs give the same state hash (" & $h1 & ")")
 
 ; ############################################################################################
+; audio (the checks are skipped when the machine has no audio device)
+; ############################################################################################
+Local $sWav = @TempDir & "\v2_test_tone.wav"
+Check(_V2_AudioWavCreate($sWav, 440, 2000) = 1, "Audio: WAV generated")
+Check(FileGetSize($sWav) > 44, "Audio: WAV has a header and samples")
+Local $bAudioOk = _V2_MusicPlay($sWav, False)
+If $bAudioOk Then
+	Check(_V2_MusicStatus() = "playing", "Audio: music plays")
+	Sleep(250)
+	Check(_V2_MusicPosition() > 0, "Audio: position advances")
+	_V2_MusicPause()
+	Check(_V2_MusicStatus() = "paused", "Audio: pause")
+	_V2_MusicResume()
+	Check(_V2_MusicStatus() = "playing", "Audio: resume")
+	_V2_MusicStop()
+	Check(_V2_MusicStatus() = "stopped", "Audio: stop")
+Else
+	LogLine("SKIP  Audio: no audio device available")
+EndIf
+Local $sSfx = @TempDir & "\v2_test_sfx.wav"
+_V2_AudioWavCreate($sSfx, 880, 150)
+Local $iSfx = _V2_SfxPlay($sSfx)
+Check($iSfx >= 0, "Audio: sfx channel")
+If $iSfx >= 0 Then
+	Sleep(400)
+	_V2_AudioUpdate() ; recycles the finished channel
+	Local $iSfx2 = _V2_SfxPlay($sSfx)
+	Check($iSfx2 = 0, "Audio: the finished channel is reused")
+EndIf
+_V2_AudioShutdown()
+FileDelete($sWav)
+FileDelete($sSfx)
+
+; ############################################################################################
 ; summary
 ; ############################################################################################
 LogLine("")

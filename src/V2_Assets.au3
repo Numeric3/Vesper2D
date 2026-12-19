@@ -12,7 +12,9 @@
 
 #include-once
 #include <GDIPlus.au3>
+#include <WinAPI.au3>
 #include "V2_Core.au3"
+#include "V2_World.au3"
 
 Global Const $V2_MAX_TEXTURES = 256
 Global $__V2_TexH[$V2_MAX_TEXTURES], $__V2_TexW[$V2_MAX_TEXTURES], $__V2_TexHg[$V2_MAX_TEXTURES]
@@ -76,50 +78,43 @@ EndFunc   ;==>_V2_TextureLoad
 Func _V2_TextureCreate($iW, $iH, $iColor, $iShape = 0)
 	If $iW < 1 Or $iH < 1 Then Return SetError(1, 0, -1)
 	If $__V2_TexCount >= $V2_MAX_TEXTURES Then Return SetError(2, 0, -1)
-	If $__V2_TexDc = 0 Then $__V2_TexDc = DllCall("user32.dll", "handle", "GetDC", "hwnd", 0)[0]
-	Local $hMem = DllCall("gdi32.dll", "handle", "CreateCompatibleDC", "handle", $__V2_TexDc)[0]
+	If $__V2_TexDc = 0 Then $__V2_TexDc = _WinAPI_GetDC(0)
+	Local $hMem = _WinAPI_CreateCompatibleDC($__V2_TexDc)
 	Local $tBmi = DllStructCreate("dword biSize; long biWidth; long biHeight; word biPlanes; word biBitCount; dword biCompression; dword biSizeImage; long biXPelsPerMeter; long biYPelsPerMeter; dword biClrUsed; dword biClrImportant")
 	DllStructSetData($tBmi, "biSize", 40)
 	DllStructSetData($tBmi, "biWidth", $iW)
 	DllStructSetData($tBmi, "biHeight", -$iH)
 	DllStructSetData($tBmi, "biPlanes", 1)
 	DllStructSetData($tBmi, "biBitCount", 32)
-	Local $aDib = DllCall("gdi32.dll", "handle", "CreateDIBSection", "handle", $hMem, "ptr", DllStructGetPtr($tBmi), "uint", 0, "ptr*", 0, "handle", 0, "dword", 0)
-	Local $hDib = $aDib[0]
+	Local $pBits = 0
+	Local $hDib = _WinAPI_CreateDIBSection($hMem, $tBmi, 0, $pBits)
 	If Not $hDib Then
-		DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $hMem)
+		_WinAPI_DeleteDC($hMem)
 		Return SetError(3, 0, -1)
 	EndIf
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $hMem, "handle", $hDib)
+	_WinAPI_SelectObject($hMem, $hDib)
 	; the colour key: magenta
-	Local $hBg = DllCall("gdi32.dll", "handle", "CreateSolidBrush", "dword", 0xFF00FF)[0]
-	Local $tAll = DllStructCreate("long left; long top; long right; long bottom")
-	DllStructSetData($tAll, "right", $iW)
-	DllStructSetData($tAll, "bottom", $iH)
-	DllCall("user32.dll", "int", "FillRect", "handle", $hMem, "ptr", DllStructGetPtr($tAll), "handle", $hBg)
-	DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $hBg)
-	Local $hBrush = DllCall("gdi32.dll", "handle", "CreateSolidBrush", "dword", _V2_ColorRef($iColor))[0]
-	Local $hOld = DllCall("gdi32.dll", "handle", "SelectObject", "handle", $hMem, "handle", $hBrush)[0]
+	Local $tAll = DllStructCreate($tagRECT)
+	DllStructSetData($tAll, "Right", $iW)
+	DllStructSetData($tAll, "Bottom", $iH)
+	_WinAPI_FillRect($hMem, $tAll, _WinAPI_CreateSolidBrush(_V2_ColorRef(0xFF00FF)))
+	Local $hBrush = _WinAPI_CreateSolidBrush(_V2_ColorRef($iColor))
+	Local $hOld = _WinAPI_SelectObject($hMem, $hBrush)
 	Switch $iShape
 		Case 1
-			DllCall("gdi32.dll", "bool", "Ellipse", "handle", $hMem, "int", 0, "int", 0, "int", $iW, "int", $iH)
+			Local $tRect = DllStructCreate($tagRECT)
+			DllStructSetData($tRect, "Right", $iW)
+			DllStructSetData($tRect, "Bottom", $iH)
+			_WinAPI_Ellipse($hMem, $tRect)
 		Case 2
-			Local $tPts = DllStructCreate("long[" & 8 & "]")
-			DllStructSetData($tPts, 1, Int($iW / 2), 1)
-			DllStructSetData($tPts, 1, 0, 2)
-			DllStructSetData($tPts, 1, $iW - 1, 3)
-			DllStructSetData($tPts, 1, Int($iH / 2), 4)
-			DllStructSetData($tPts, 1, Int($iW / 2), 5)
-			DllStructSetData($tPts, 1, $iH - 1, 6)
-			DllStructSetData($tPts, 1, 0, 7)
-			DllStructSetData($tPts, 1, Int($iH / 2), 8)
-			Local $aPoly = DllCall("gdi32.dll", "bool", "Polygon", "handle", $hMem, "ptr", DllStructGetPtr($tPts), "int", 4)
+			Local $aPts[4][2] = [[$iW / 2, 0], [$iW - 1, $iH / 2], [$iW / 2, $iH - 1], [0, $iH / 2]]
+			_WinAPI_Polygon($hMem, $aPts, 0, 3)
 		Case Else
-			DllCall("user32.dll", "int", "FillRect", "handle", $hMem, "ptr", DllStructGetPtr($tAll), "handle", $hBrush)
+			_WinAPI_FillRect($hMem, $tAll, $hBrush)
 	EndSwitch
-	DllCall("gdi32.dll", "handle", "SelectObject", "handle", $hMem, "handle", $hOld)
-	DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $hBrush)
-	DllCall("gdi32.dll", "bool", "DeleteDC", "handle", $hMem)
+	_WinAPI_SelectObject($hMem, $hOld)
+	_WinAPI_DeleteObject($hBrush)
+	_WinAPI_DeleteDC($hMem)
 	Local $id = $__V2_TexCount
 	$__V2_TexH[$id] = $hDib
 	$__V2_TexW[$id] = $iW

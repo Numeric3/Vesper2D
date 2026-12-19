@@ -251,6 +251,10 @@ Func _V2_AppRun()
 		If $iElapsed < $iTarget - 2 Then Sleep(Int($iTarget - $iElapsed) - 1)
 	WEnd
 	If $__V2_ShotPath <> "" Then _V2_AppSaveShot($__V2_ShotPath)
+	; unwind the scene stack so every exit callback runs exactly once
+	While $__V2_StackTop > 0
+		_V2_ScenePop()
+	WEnd
 EndFunc   ;==>_V2_AppRun
 
 ; #FUNCTION# ====================================================================================================================

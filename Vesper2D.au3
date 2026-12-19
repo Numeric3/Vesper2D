@@ -28,5 +28,6 @@
 #include "src\V2_Input.au3"
 #include "src\V2_Assets.au3"
 #include "src\V2_Render.au3"
+#include "src\V2_Audio.au3"
 #include "src\V2_Particles.au3"
 #include "src\V2_Scene.au3"
