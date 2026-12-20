@@ -145,6 +145,15 @@ Func _V2_AppSetResult($bOk)
 	$__V2_AppResult = $bOk
 EndFunc   ;==>_V2_AppSetResult
 
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_AppStop
+; Description ...: Asks the main loop to stop at the end of the current frame
+;                  (a menu "Quit" calls it; the scene stack is unwound normally).
+; ===============================================================================================================================
+Func _V2_AppStop()
+	$__V2_AppRunning = False
+EndFunc   ;==>_V2_AppStop
+
 Func _V2_AppSetDebug($bShow)
 	$__V2_AppDebug = $bShow
 EndFunc   ;==>_V2_AppSetDebug

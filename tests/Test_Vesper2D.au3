@@ -181,6 +181,31 @@ For $k = 0 To $n - 1
 Next
 Check($bUnique, "Hash: no duplicate pair")
 
+; filtered rebuild + query (the extension used by the Survivors game)
+_V2_WorldInit()
+_V2_PhysicsInit(64)
+Local $hEntA = _V2_Spawn(), $hEntB = _V2_Spawn(), $hEntC = _V2_Spawn()
+_V2_SetTransform($hEntA, 100, 100)
+_V2_SetCollider($hEntA, $V2_SHAPE_AABB, 8, 8, 1)
+_V2_SetTransform($hEntB, 110, 100)
+_V2_SetCollider($hEntB, $V2_SHAPE_AABB, 8, 8, 2)
+_V2_SetTransform($hEntC, 900, 900)
+_V2_SetCollider($hEntC, $V2_SHAPE_AABB, 8, 8, 1)
+_V2_HashRebuild(2) ; only the layer 2 entities
+Local $aHqOut[16]
+Local $iHqN = _V2_HashQuery(90, 90, 130, 110, $aHqOut)
+Local $bHqFoundB = False, $bHqFoundA = False
+For $kHq = 0 To $iHqN - 1
+	If $aHqOut[$kHq] = $hEntB Then $bHqFoundB = True
+	If $aHqOut[$kHq] = $hEntA Then $bHqFoundA = True
+Next
+Check($iHqN = 1 And $bHqFoundB And Not $bHqFoundA, "Hash: a filtered rebuild only inserts the requested layer")
+$iHqN = _V2_HashQuery(880, 880, 920, 920, $aHqOut)
+Check($iHqN = 0, "Hash: the query is limited to the rebuilt entities")
+_V2_HashRebuild() ; everything again
+$iHqN = _V2_HashQuery(90, 90, 130, 110, $aHqOut)
+Check($iHqN = 2, "Hash: the default rebuild inserts every layer")
+
 ; PushApart: two boxes half 8, centres 12 apart -> 4 of penetration
 _V2_WorldInit()
 Local $ba = _V2_Spawn(), $bb = _V2_Spawn()

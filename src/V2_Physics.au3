@@ -40,18 +40,31 @@ EndFunc   ;==>_V2_PhysicsInit
 ; #FUNCTION# ====================================================================================================================
 ; Name ..........: _V2_HashRebuild
 ; Description ...: Rebuilds the spatial hash from every living entity with a collider
-;                  and a transform. Call once per simulation step, before _V2_CollectPairs.
-; ===============================================================================================================================
-Func _V2_HashRebuild()
+;                  and a transform. Call once per simulation step, before _V2_CollectPairs
+;                  or _V2_HashQuery.
+; Syntax ........: _V2_HashRebuild([$iLayerMask = -1])
+; Parameters ....: $iLayerMask - Optional: only insert entities whose collider layer
+;                  intersects this mask (a bit and). -1 (default) inserts everything,
+;                  which is the historical behaviour.
+; Remarks .......: Filtering the hash is what lets a game insert only the many entities
+;                  (the enemies) and query them from the few (the projectiles), instead of
+;                  iterating every entity as a source - see _V2_HashQuery.
+Func _V2_HashRebuild($iLayerMask = -1)
 	For $b = 0 To $V2_HASH_SIZE - 1
 		$__V2_HashHead[$b] = -1
 	Next
 	For $id = 0 To $__V2_Next - 1
 		If Not $__V2_Alive[$id] Then ContinueLoop
 		If BitAND($__V2_Mask[$id], $V2_HAS_COLLIDER + $V2_HAS_TRANSFORM) <> $V2_HAS_COLLIDER + $V2_HAS_TRANSFORM Then ContinueLoop
+		If $iLayerMask >= 0 Then
+			Local $cLayer = $id * $V2_S_COLLIDER
+			If Not BitAND($__V2_Collider[$cLayer + $V2_C_LAYER], $iLayerMask) Then ContinueLoop
+		EndIf
 		Local $t = $id * $V2_S_TRANSFORM
-		Local $iCx = Int($__V2_Transform[$t] / $__V2_HashCellSize)
-		Local $iCy = Int($__V2_Transform[$t + 1] / $__V2_HashCellSize)
+		; Floor, not Int: Int truncates toward zero, so an entity at x = -5 would
+		; land in cell 0 while the queries (which use Floor) look in cell -1.
+		Local $iCx = Floor($__V2_Transform[$t] / $__V2_HashCellSize)
+		Local $iCy = Floor($__V2_Transform[$t + 1] / $__V2_HashCellSize)
 		$__V2_HashCellX[$id] = $iCx
 		$__V2_HashCellY[$id] = $iCy
 		Local $h = __V2_Hash($iCx, $iCy)
@@ -65,6 +78,36 @@ Func __V2_Hash($iCx, $iCy)
 	Local $i = Mod(Abs($iCx * 73856093 + $iCy * 19349663), $V2_HASH_SIZE)
 	Return $i
 EndFunc   ;==>__V2_Hash
+
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_HashQuery
+; Description ...: Collects the entities whose hash cell overlaps a world rectangle.
+; Syntax ........: _V2_HashQuery($fX0, $fY0, $fX1, $fY1, Byref $aOut)
+; Parameters ....: $fX0..$fY1 - World rectangle.
+;                  $aOut     - Caller array receiving the entity ids (no allocation here).
+; Return values .: The number of ids written (bounded by UBound($aOut)).
+; Remarks .......: Requires _V2_HashRebuild first. The result is a superset of the real
+;                  overlaps - the caller runs the exact test on each candidate.
+; ===============================================================================================================================
+Func _V2_HashQuery($fX0, $fY0, $fX1, $fY1, ByRef $aOut)
+	Local $iCap = UBound($aOut), $n = 0
+	Local $iC0 = Floor($fX0 / $__V2_HashCellSize), $iC1 = Floor($fX1 / $__V2_HashCellSize)
+	Local $iR0 = Floor($fY0 / $__V2_HashCellSize), $iR1 = Floor($fY1 / $__V2_HashCellSize)
+	For $r = $iR0 To $iR1
+		For $c = $iC0 To $iC1
+			Local $id = $__V2_HashHead[__V2_Hash($c, $r)]
+			While $id <> -1
+				If $__V2_HashCellX[$id] = $c And $__V2_HashCellY[$id] = $r Then
+					If $n >= $iCap Then Return $n
+					$aOut[$n] = $id
+					$n += 1
+				EndIf
+				$id = $__V2_HashNext[$id]
+			WEnd
+		Next
+	Next
+	Return $n
+EndFunc   ;==>_V2_HashQuery
 
 ; #FUNCTION# ====================================================================================================================
 ; Name ..........: _V2_CollectPairs

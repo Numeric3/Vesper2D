@@ -23,6 +23,7 @@ Global $__V2_RCamX = 0, $__V2_RCamY = 0, $__V2_RCamZoom = 1
 Global $__V2_BrushColors[64], $__V2_BrushHandles[64], $__V2_BrushCount = 0
 Global $__V2_PenColors[64], $__V2_PenHandles[64], $__V2_PenCount = 0
 Global $__V2_RFont = 0
+Global $__V2_FontSizes[16], $__V2_FontH[16], $__V2_FontCount = 0
 Global $__V2_RScratchDc = 0, $__V2_RScratchDib = 0, $__V2_RScratchOld = 0, $__V2_RScratchSize = 0
 Global $__V2_RDrawn = 0 ; draw calls issued this frame (profiler / HUD)
 
@@ -95,6 +96,10 @@ Func _V2_RenderShutdown()
 		$__V2_Tm[$k] = $m
 	Next
 	If $__V2_RFont Then _WinAPI_DeleteObject($__V2_RFont)
+	For $k = 0 To $__V2_FontCount - 1
+		_WinAPI_DeleteObject($__V2_FontH[$k])
+	Next
+	$__V2_FontCount = 0
 	If $__V2_RScratchDc Then
 		_WinAPI_SelectObject($__V2_RScratchDc, $__V2_RScratchOld)
 		_WinAPI_DeleteObject($__V2_RScratchDib)
@@ -294,13 +299,36 @@ EndFunc   ;==>_V2_RenderLine
 ; Description ...: Text in WINDOW coordinates (HUD): no camera, no scaling.
 ; ===============================================================================================================================
 Func _V2_RenderText($sText, $fX, $fY, $iColor = 0xFFFFFF)
+	Return _V2_RenderTextEx($sText, $fX, $fY, $iColor, 14)
+EndFunc   ;==>_V2_RenderText
+
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_RenderTextEx
+; Description ...: Text in WINDOW coordinates with a chosen font height (cached fonts).
+; Syntax ........: _V2_RenderTextEx($sText, $fX, $fY[, $iColor = 0xFFFFFF[, $iSize = 14]])
+; ===============================================================================================================================
+Func _V2_RenderTextEx($sText, $fX, $fY, $iColor = 0xFFFFFF, $iSize = 14)
 	$__V2_RDrawn += 1
-	Local $hOldF = _WinAPI_SelectObject($__V2_RMemDc, $__V2_RFont)
+	Local $hFont = __V2_Font($iSize)
+	Local $hOldF = _WinAPI_SelectObject($__V2_RMemDc, $hFont)
 	DllCall("gdi32.dll", "dword", "SetTextColor", "handle", $__V2_RMemDc, "dword", _V2_ColorRef($iColor))
 	_WinAPI_SetBkMode($__V2_RMemDc, $TRANSPARENT)
 	_WinAPI_TextOut($__V2_RMemDc, $fX, $fY, $sText)
 	_WinAPI_SelectObject($__V2_RMemDc, $hOldF)
-EndFunc   ;==>_V2_RenderText
+EndFunc   ;==>_V2_RenderTextEx
+
+; A font per size, created once and cached.
+Func __V2_Font($iSize)
+	For $k = 0 To $__V2_FontCount - 1
+		If $__V2_FontSizes[$k] = $iSize Then Return $__V2_FontH[$k]
+	Next
+	If $__V2_FontCount >= 16 Then Return $__V2_RFont
+	Local $h = _WinAPI_CreateFontEx(-$iSize, 0, 0, 0, 400, False, False, False, 0, 0, 0, 0, 0, "Consolas")
+	$__V2_FontSizes[$__V2_FontCount] = $iSize
+	$__V2_FontH[$__V2_FontCount] = $h
+	$__V2_FontCount += 1
+	Return $h
+EndFunc   ;==>__V2_Font
 
 ; #FUNCTION# ====================================================================================================================
 ; Name ..........: _V2_RenderSprite

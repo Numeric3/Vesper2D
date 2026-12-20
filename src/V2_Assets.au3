@@ -126,6 +126,63 @@ Func _V2_TextureCreate($iW, $iH, $iColor, $iShape = 0)
 EndFunc   ;==>_V2_TextureCreate
 
 ; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_TextureCreateEx
+; Description ...: Reserves an empty texture whose pixels the game paints itself
+;                  (through _V2_TextureDc) - used to generate rich procedural art.
+; Return values .: The texture id, or -1 with @error set.
+; ===============================================================================================================================
+Func _V2_TextureCreateEx($iW, $iH)
+	If $iW < 1 Or $iH < 1 Then Return SetError(1, 0, -1)
+	If $__V2_TexCount >= $V2_MAX_TEXTURES Then Return SetError(2, 0, -1)
+	If $__V2_TexDc = 0 Then $__V2_TexDc = _WinAPI_GetDC(0)
+	Local $hMem = _WinAPI_CreateCompatibleDC($__V2_TexDc)
+	Local $tBmi = DllStructCreate("dword biSize; long biWidth; long biHeight; word biPlanes; word biBitCount; dword biCompression; dword biSizeImage; long biXPelsPerMeter; long biYPelsPerMeter; dword biClrUsed; dword biClrImportant")
+	DllStructSetData($tBmi, "biSize", 40)
+	DllStructSetData($tBmi, "biWidth", $iW)
+	DllStructSetData($tBmi, "biHeight", -$iH)
+	DllStructSetData($tBmi, "biPlanes", 1)
+	DllStructSetData($tBmi, "biBitCount", 32)
+	Local $pBits = 0
+	Local $hDib = _WinAPI_CreateDIBSection($hMem, $tBmi, 0, $pBits)
+	_WinAPI_DeleteDC($hMem)
+	If Not $hDib Then Return SetError(3, 0, -1)
+	Local $id = $__V2_TexCount
+	$__V2_TexH[$id] = $hDib
+	$__V2_TexW[$id] = $iW
+	$__V2_TexHg[$id] = $iH
+	$__V2_TexAlpha[$id] = 0
+	$__V2_TexPath[$id] = ""
+	$__V2_TexCount += 1
+	Return $id
+EndFunc   ;==>_V2_TextureCreateEx
+
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_TextureDc
+; Description ...: A DC with the texture selected, for painting its pixels.
+; Return values .: Array [dc, oldBitmap] to give back to _V2_TextureDcRelease, or 0.
+; Remarks .......: The texture is drawn with TransparentBlt: paint it on magenta for
+;                  transparency. Do not keep the DC across frames.
+; ===============================================================================================================================
+Func _V2_TextureDc($iTex)
+	If $iTex < 0 Or $iTex >= $__V2_TexCount Then Return SetError(1, 0, 0)
+	If $__V2_TexDc = 0 Then $__V2_TexDc = _WinAPI_GetDC(0)
+	Local $hDc = _WinAPI_CreateCompatibleDC($__V2_TexDc)
+	Local $hOld = _WinAPI_SelectObject($hDc, $__V2_TexH[$iTex])
+	Local $a[2] = [$hDc, $hOld]
+	Return $a
+EndFunc   ;==>_V2_TextureDc
+
+; #FUNCTION# ====================================================================================================================
+; Name ..........: _V2_TextureDcRelease
+; Description ...: Gives a painting DC back (see _V2_TextureDc).
+; Parameters ....: $hDc - The DC. $hOld - The bitmap returned with it.
+; ===============================================================================================================================
+Func _V2_TextureDcRelease($hDc, $hOld)
+	_WinAPI_SelectObject($hDc, $hOld)
+	_WinAPI_DeleteDC($hDc)
+EndFunc   ;==>_V2_TextureDcRelease
+
+; #FUNCTION# ====================================================================================================================
 ; Name ..........: _V2_TextureCreateCircle
 ; Description ...: A filled circle texture of diameter $iD.
 ; ===============================================================================================================================
